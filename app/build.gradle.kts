@@ -51,6 +51,8 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation("androidx.compose.material:material-icons-extended:1.6.8")
     implementation("androidx.activity:activity-ktx:1.9.0")
+    // VerticalPager（下滑切歌）
+    implementation("androidx.compose.foundation:foundation")
     // 导航
     implementation("androidx.navigation:navigation-compose:2.7.7")
     // JSON解析

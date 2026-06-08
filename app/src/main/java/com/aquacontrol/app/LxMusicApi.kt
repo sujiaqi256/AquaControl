@@ -106,11 +106,24 @@ class LxMusicApi(
         }
     }
 
-    /** 获取歌词 */
-    suspend fun getLyric(songId: String): String? {
+    /** 获取歌词（网易云 API，通过歌名搜索匹配 ID） */
+    suspend fun getLyric(songId: String, songName: String = "", artist: String = ""): String? {
         return withContext(Dispatchers.IO) {
             try {
-                val url = "$searchServerUrl/lyric?id=$songId"
+                // 用歌名+歌手搜索网易云，拿到网易云的 song ID
+                val keyword = if (artist.isNotEmpty()) "$songName $artist" else songName
+                if (keyword.isBlank()) return@withContext null
+                val searchUrl = "$searchServerUrl/search?keywords=${java.net.URLEncoder.encode(keyword, "UTF-8")}&type=1&limit=5"
+                val searchReq = Request.Builder().url(searchUrl).get().build()
+                val searchResp = client.newCall(searchReq).execute()
+                val searchBody = searchResp.body?.string() ?: "{}"
+                val searchResult = gson.fromJson(searchBody, NeteaseSearchResponse::class.java)
+                // 找最匹配的（名称完全一致优先）
+                val neteaseId = searchResult.result?.songs?.firstOrNull { it.name == songName }?.id
+                    ?: searchResult.result?.songs?.firstOrNull()?.id
+                    ?: return@withContext null
+                // 用网易云 ID 获取歌词
+                val url = "$searchServerUrl/lyric?id=$neteaseId"
                 val request = Request.Builder().url(url).get().build()
                 val response = client.newCall(request).execute()
                 val body = response.body?.string() ?: return@withContext null
@@ -177,21 +190,46 @@ class LxMusicApi(
         val ARTIST: String = "",
         val ALBUM: String = "",
         val ALBUMPIC: String = "",
+        val web_albumpic_short: String = "",
+        val hts_MVPIC: String = "",
         val DURATION: String = "0"
     ) {
         fun toSong(): Song {
             val rid = MUSICRID.removePrefix("MUSIC_")
+            // 封面 URL 优先级：ALBUMPIC > hts_MVPIC(MV图，可用) > web_albumpic_short(CDN，已失效)
+            val cover = when {
+                ALBUMPIC.isNotEmpty() && ALBUMPIC.startsWith("http") -> ALBUMPIC
+                hts_MVPIC.isNotEmpty() -> hts_MVPIC
+                web_albumpic_short.isNotEmpty() -> "https://img2.kuwo.cn/albumcover/$web_albumpic_short"
+                else -> ""
+            }
             return Song(
                 id = rid,
                 title = SONGNAME.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">"),
                 artist = ARTIST.replace("&amp;", "&"),
                 album = ALBUM,
-                coverUrl = ALBUMPIC,
+                coverUrl = cover,
                 source = "kw",
                 duration = DURATION.toLongOrNull()?.times(1000) ?: 0L
             )
         }
     }
+
+    // ── 酷我歌词数据类 ─────────────────────────────────────
+
+    data class KuwoLyricResponse(
+        val data: KuwoLyricData? = null,
+        val status: Int = 0
+    )
+
+    data class KuwoLyricData(
+        val lrclist: List<KuwoLyricLine>? = null
+    )
+
+    data class KuwoLyricLine(
+        val time: String = "0",
+        val lineLyric: String = ""
+    )
 
     // ── 网易云音乐 API 数据类 ─────────────────────────────────────
 
