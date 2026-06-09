@@ -86,6 +86,7 @@ fun PlayerScreen(
                 playMode = if (page == pagerState.currentPage) state.playMode else "list",
                 isDownloading = state.isDownloading,
                 downloadMessage = state.downloadMessage,
+                errorMessage = if (page == pagerState.currentPage) state.errorMessage else "",
                 progress = if (page == pagerState.currentPage) state.progress else 0f,
                 currentPosition = if (page == pagerState.currentPage) state.currentPosition else 0L,
                 totalDuration = if (page == pagerState.currentPage) state.totalDuration else 0L,
@@ -97,6 +98,7 @@ fun PlayerScreen(
                 onPlayModeChange = { vm.togglePlayMode() },
                 onDownload = { vm.downloadCurrentSong() },
                 onClearDownloadMessage = { vm.clearDownloadMessage() },
+                onClearErrorMessage = { vm.clearErrorMessage() },
                 onPrevious = { vm.previous() },
                 onNext = { vm.next() },
                 onPlayPause = {
@@ -157,6 +159,7 @@ private fun SingleSongPage(
     playMode: String,
     isDownloading: Boolean,
     downloadMessage: String,
+    errorMessage: String,
     progress: Float,
     currentPosition: Long,
     totalDuration: Long,
@@ -168,6 +171,7 @@ private fun SingleSongPage(
     onPlayModeChange: () -> Unit,
     onDownload: () -> Unit,
     onClearDownloadMessage: () -> Unit,
+    onClearErrorMessage: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onPlayPause: () -> Unit,
@@ -566,6 +570,30 @@ private fun SingleSongPage(
                     Text(
                         downloadMessage,
                         color = Color.White.copy(alpha = 0.8f),
+                        fontSize = 13.sp
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            // ── 错误提示 ──────────────────────────────────────────────
+            if (errorMessage.isNotEmpty()) {
+                LaunchedEffect(errorMessage) {
+                    kotlinx.coroutines.delay(4000)
+                    onClearErrorMessage()
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0x33FF4444))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        errorMessage,
+                        color = Color(0xFFFF6B6B),
                         fontSize = 13.sp
                     )
                 }

@@ -45,7 +45,9 @@ data class MusicPlayerState(
     // 歌词相关
     val lyrics: List<LyricLine> = emptyList(),
     val currentLyricIndex: Int = -1,
-    val isLoadingLyrics: Boolean = false
+    val isLoadingLyrics: Boolean = false,
+    // 错误提示
+    val errorMessage: String = ""
 ) {
     val currentPlaylist: Playlist? get() = playlists.find { it.id == currentPlaylistId } ?: playlists.firstOrNull()
     val currentSong: Song? get() = currentPlaylist?.songs?.getOrNull(currentIndex)
@@ -166,7 +168,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         // 如果没有播放地址，尝试在线获取
         if (song.onlineUrl.isEmpty() && song.audioPath.isEmpty()) {
             viewModelScope.launch {
-                val url = lxApi?.getMusicUrl(song.id, source = song.source, quality = _state.value.quality)
+                _state.update { it.copy(errorMessage = "") }
+                val url = lxApi?.getMusicUrl(song.title, source = song.source)
                 if (url != null) {
                     val updated = song.copy(onlineUrl = url)
                     val playlist = _state.value.currentPlaylist ?: return@launch
@@ -178,6 +181,8 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     if (idx >= 0) playlists[idx] = updatedPlaylist
                     _state.update { it.copy(playlists = playlists) }
                     play(index)
+                } else {
+                    _state.update { it.copy(errorMessage = "获取播放链接失败，该歌曲可能无法播放") }
                 }
             }
             return
@@ -187,7 +192,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(currentIndex = index, isPlaying = true) }
 
         // 加载歌词
-        loadLyrics(song.id, song.source, song.title, song.artist)
+        loadLyrics(song.title, song.source)
 
         mediaPlayer?.release()
         mediaPlayer = try {
@@ -201,7 +206,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 setVolume(_state.value.volume, _state.value.volume)
                 setOnErrorListener { _, what, extra ->
                     Log.e(TAG, "MediaPlayer error: what=$what extra=$extra")
-                    _state.update { it.copy(isPlaying = false) }
+                    _state.update { it.copy(isPlaying = false, errorMessage = "播放出错 (code: $what)") }
                     true
                 }
                 setOnPreparedListener {
@@ -283,15 +288,15 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
 
     // ── 歌词相关 ──────────────────────────────────────────────────────────
 
-    fun loadLyrics(songId: String, source: String, songName: String = "", artist: String = "") {
+    fun loadLyrics(songName: String, source: String = "migu") {
         val api = lxApi ?: return
         _state.update { it.copy(isLoadingLyrics = true, lyrics = emptyList(), currentLyricIndex = -1) }
         viewModelScope.launch {
             try {
-                val lyricText = api.getLyric(songId, songName, artist)
+                val lyricText = api.getLyric(songName, source)
                 // 检查歌曲是否已切换，避免旧歌词覆盖新歌词
                 val currentSong = _state.value.currentSong
-                if (currentSong?.id == songId && currentSong?.title == songName) {
+                if (currentSong?.title == songName) {
                     if (lyricText != null) {
                         val parsedLyrics = parseLrcLyric(lyricText)
                         _state.update { it.copy(lyrics = parsedLyrics, isLoadingLyrics = false) }
@@ -458,33 +463,31 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     // ── 服务器设置 ──────────────────────────────────────────────────
 
     private fun loadSettings() {
-        // 默认服务器地址
-        val defaultSearch = "http://120.25.106.168:3000"
-        val defaultUrl = "http://120.25.106.168:8080"
+        // 默认服务器地址（NeteaseCloudMusicApi Enhanced）
+        val defaultServer = "http://120.25.106.168:5000"
 
-        var searchServer = defaultSearch
-        var urlServer = defaultUrl
+        var server = defaultServer
 
         if (settingsFile.exists()) {
             runCatching {
                 val json = settingsFile.readText()
                 val obj = Gson().fromJson(json, SettingsData::class.java)
-                if (obj.searchServer.isNotEmpty()) searchServer = obj.searchServer
-                if (obj.urlServer.isNotEmpty()) urlServer = obj.urlServer
+                if (obj.searchServer.isNotEmpty()) server = obj.searchServer
+                // 自动更新旧地址（端口3000 -> 5000）
+                if (server.contains(":3000")) server = defaultServer
             }
         }
 
-        _state.update { it.copy(serverUrl = searchServer) }
-        lxApi = LxMusicApi(searchServerUrl = searchServer, urlServerUrl = urlServer)
-        settingsFile.writeText(Gson().toJson(SettingsData(searchServer, urlServer)))
+        _state.update { it.copy(serverUrl = server) }
+        lxApi = LxMusicApi(serverUrl = server)
+        settingsFile.writeText(Gson().toJson(SettingsData(server)))
     }
 
-    fun setServerUrl(searchUrl: String, urlServer: String) {
-        val s = searchUrl.trim()
-        val u = urlServer.trim()
+    fun setServerUrl(url: String) {
+        val s = url.trim()
         _state.update { it.copy(serverUrl = s) }
-        lxApi = LxMusicApi(searchServerUrl = s, urlServerUrl = u)
-        settingsFile.writeText(Gson().toJson(SettingsData(s, u)))
+        lxApi = LxMusicApi(serverUrl = s)
+        settingsFile.writeText(Gson().toJson(SettingsData(s)))
     }
 
     // ── 搜索 ──────────────────────────────────────────────────────
@@ -509,39 +512,26 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(isSearching = true, searchKeyword = keyword, searchResults = emptyList()) }
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
-            val results = api.search(keyword, offset = 0, limit = searchPageSize)
+            val results = api.search(keyword)
             android.util.Log.d("MusicViewModel", "搜索完成，结果数: ${results.size}")
             searchPage = 1
             _state.update { it.copy(searchResults = results, isSearching = false) }
         }
     }
 
-    /** 加载更多搜索结果 */
+    /** 加载更多搜索结果（musicdl-api 暂不支持分页） */
     fun loadMoreSearchResults() {
-        val api = lxApi ?: return
-        val keyword = _state.value.searchKeyword
-        if (keyword.isBlank() || isLoadingMore) return
-        isLoadingMore = true
-        viewModelScope.launch {
-            val results = api.search(keyword, offset = searchPage * searchPageSize, limit = searchPageSize)
-            if (results.isNotEmpty()) {
-                searchPage++
-                _state.update { state ->
-                    state.copy(searchResults = state.searchResults + results)
-                }
-            }
-            isLoadingMore = false
-        }
+        // musicdl-api 不支持分页，暂时留空
     }
 
     /** 获取播放链接并播放搜索结果 */
     fun playSearchResult(index: Int) {
         val api = lxApi ?: return
         val song = _state.value.searchResults.getOrNull(index) ?: return
-        _state.update { it.copy(isSearching = true) }
+        _state.update { it.copy(isSearching = true, errorMessage = "") }
         viewModelScope.launch {
-            // 从搜索服务获取播放链接（网易云 ID）
-            val url = api.getMusicUrl(song.id, source = song.source, quality = _state.value.quality)
+            // 获取播放链接
+            val url = api.getMusicUrl(song.title, source = song.source)
             if (url != null) {
                 val onlineSong = song.copy(onlineUrl = url)
                 // 临时创建一个播放列表来播放
@@ -577,7 +567,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                         setVolume(_state.value.volume, _state.value.volume)
                         setOnErrorListener { _, what, extra ->
                             Log.e(TAG, "MediaPlayer error: what=$what extra=$extra")
-                            _state.update { it.copy(isPlaying = false) }
+                            _state.update { it.copy(isPlaying = false, errorMessage = "播放出错 (code: $what)") }
                             true
                         }
                         setOnPreparedListener {
@@ -600,7 +590,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 startProgressTracking()
             } else {
-                _state.update { it.copy(isSearching = false) }
+                _state.update { it.copy(isSearching = false, errorMessage = "获取播放链接失败，该歌曲可能无法播放") }
             }
         }
     }
@@ -609,7 +599,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     fun addToPlaylist(song: Song, playlistId: String) {
         val api = lxApi ?: return
         viewModelScope.launch {
-            val url = api.getMusicUrl(song.id, source = song.source, quality = _state.value.quality)
+            val url = api.getMusicUrl(song.title, source = song.source)
             val songWithUrl = if (url != null) song.copy(onlineUrl = url) else song
             val playlist = _state.value.playlists.find { it.id == playlistId } ?: return@launch
             val updatedPlaylist = playlist.copy(songs = playlist.songs + songWithUrl)
@@ -629,7 +619,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(isDownloading = true, downloadMessage = "正在获取下载链接...") }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try {
-                val url = api.getMusicUrl(song.id, source = song.source, quality = _state.value.quality)
+                val url = api.getMusicUrl(song.title, source = song.source)
                 if (url == null) {
                     _state.update { it.copy(isDownloading = false, downloadMessage = "获取下载链接失败") }
                     return@launch
@@ -641,8 +631,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                 val fileName = "${song.title} - ${song.artist}.$ext"
 
                 _state.update { it.copy(downloadMessage = "正在下载...") }
-                // HTTP 改 HTTPS，避免 Android 明文流量限制
-                val downloadUrl = url.replace("http://", "https://")
+                val downloadUrl = url
                 Log.d(TAG, "下载 URL: $downloadUrl")
 
                 if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -686,12 +675,26 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
                     val musicDir = java.io.File(dir, "Music")
                     musicDir.mkdirs()
                     val dest = java.io.File(musicDir, fileName)
-                    val result = api.downloadSong(song.copy(onlineUrl = url), dest.absolutePath)
-                    if (result != null) {
-                        _state.update { it.copy(isDownloading = false, downloadMessage = "已保存到 Download/Music/$fileName") }
-                    } else {
-                        _state.update { it.copy(isDownloading = false, downloadMessage = "下载失败") }
+                    val client = okhttp3.OkHttpClient.Builder()
+                        .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+                        .followRedirects(true)
+                        .followSslRedirects(true)
+                        .build()
+                    val request = okhttp3.Request.Builder().url(downloadUrl)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+                        .get().build()
+                    val response = client.newCall(request).execute()
+                    if (!response.isSuccessful) {
+                        throw Exception("HTTP ${response.code}")
                     }
+                    val body = response.body ?: throw Exception("空响应")
+                    dest.outputStream().use { out ->
+                        body.byteStream().use { inp ->
+                            inp.copyTo(out)
+                        }
+                    }
+                    _state.update { it.copy(isDownloading = false, downloadMessage = "已保存到 Download/Music/$fileName") }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "下载失败: ${e.message}", e)
@@ -704,9 +707,12 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(downloadMessage = "") }
     }
 
+    fun clearErrorMessage() {
+        _state.update { it.copy(errorMessage = "") }
+    }
+
     data class SettingsData(
-        val searchServer: String = "",
-        val urlServer: String = ""
+        val searchServer: String = ""
     )
 
     override fun onCleared() {

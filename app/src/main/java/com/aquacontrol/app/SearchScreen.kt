@@ -71,9 +71,9 @@ fun SearchScreen(
         // ── 服务器配置（可折叠） ──────────────────────────────────────
         if (showServerSettings || state.serverUrl.isEmpty()) {
             ServerSettingsCard(
-                currentSearchServer = state.serverUrl,
-                onSave = { search, url ->
-                    vm.setServerUrl(search, url)
+                currentServer = state.serverUrl,
+                onSave = { url ->
+                    vm.setServerUrl(url)
                     showServerSettings = false
                 }
             )
@@ -217,11 +217,10 @@ private fun BasicSearchInput(
 
 @Composable
 private fun ServerSettingsCard(
-    currentSearchServer: String,
-    onSave: (String, String) -> Unit
+    currentServer: String,
+    onSave: (String) -> Unit
 ) {
-    var searchInput by remember { mutableStateOf(currentSearchServer) }
-    var urlInput by remember { mutableStateOf("http://120.25.106.168:8080") }
+    var serverInput by remember { mutableStateOf(currentServer) }
 
     Card(
         modifier = Modifier
@@ -233,7 +232,7 @@ private fun ServerSettingsCard(
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                "服务器配置",
+                "API 服务器配置",
                 color = MusicAccent,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 14.sp
@@ -241,27 +240,17 @@ private fun ServerSettingsCard(
             Spacer(Modifier.height(12.dp))
 
             OutlinedTextField(
-                value = searchInput,
-                onValueChange = { searchInput = it },
-                label = { Text("搜索服务地址") },
+                value = serverInput,
+                onValueChange = { serverInput = it },
+                label = { Text("API 服务器地址") },
                 placeholder = { Text("http://IP:3000", color = MusicTextHint) },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                colors = musicTextFieldColors()
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = urlInput,
-                onValueChange = { urlInput = it },
-                label = { Text("播放链接服务地址") },
-                placeholder = { Text("http://IP:8080", color = MusicTextHint) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 colors = musicTextFieldColors()
             )
             Spacer(Modifier.height(12.dp))
             Button(
-                onClick = { onSave(searchInput, urlInput) },
+                onClick = { onSave(serverInput) },
                 modifier = Modifier.align(Alignment.End),
                 shape = RoundedCornerShape(20.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MusicAccent)
